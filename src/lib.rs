@@ -66,7 +66,7 @@ fn is_prime(n: u128) -> bool {
 }
 
 fn mulmod(a: u128, b: u128, m: u128) -> u128 {
-    ((a as u128 * b as u128) % m) // safe: a,b < m < 2^64 practical; for u128 could overflow
+    a * b % m // safe: callers keep a,b < m <= u64-range so the product fits u128
 }
 
 fn powmod(mut base: u128, mut exp: u128, m: u128) -> u128 {
@@ -95,7 +95,7 @@ fn rho(n: u128) -> u128 {
             x = (mulmod(x, x, n) + c) % n;
             y = (mulmod(y, y, n) + c) % n;
             y = (mulmod(y, y, n) + c) % n;
-            let diff = if x > y { x - y } else { y - x };
+            let diff = x.abs_diff(y);
             d = gcd(diff, n);
         }
         if d != n {
