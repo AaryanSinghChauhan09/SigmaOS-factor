@@ -501,8 +501,8 @@ pub fn lc_messages_is_en() -> bool {
 }
 
 use num_bigint::BigUint;
-use num_integer::Integer;
 use num_traits::{One, Zero};
+use std::io::{self, Write};
 
 // ------------------------------------------------------------------
 // Number parsing (print_factors pre-validation)
@@ -529,88 +529,237 @@ pub fn parse_number(input: &[u8]) -> Option<BigUint> {
 }
 
 // ------------------------------------------------------------------
-// Primality: deterministic MR for <2^64, fixed bases beyond
+// GNU-faithful arbitrary-precision engine (port of factor.c's mp_*
+// path): trial division over primes_diff table, mp_prime_p
+// (Miller-Rabin + Pocklington proof over the factorization of n-1),
+// and mp_factor_using_pollard_rho. `devmsg` diagnostics go to stderr
+// and only appear when the hidden `---debug` option enabled them.
 // ------------------------------------------------------------------
 
-fn is_prime(n: &BigUint) -> bool {
-    if n < &BigUint::from(2u32) {
-        return false;
+/// primes_diff[] from gnulib primes.h (WIDE_UINT_BITS=128 build):
+/// entry i is the gap from prime i-1 to prime i, where primes[0]=3
+/// (entry 0 is the 2->3 gap). 668 live entries + sentinel zeros;
+/// PRIMES_PTAB_ENTRIES = 668.
+static PRIMES_DIFF: [u8; 675] = [
+    1, 2, 2, 4, 2, 4, 2, 4, 6, 2, 6, 4, 2, 4, 6, 6, 2, 6, 4, 2, 6, 4, 6, 8, 4, 2, 4, 2, 4, 14, 4,
+    6, 2, 10, 2, 6, 6, 4, 6, 6, 2, 10, 2, 4, 2, 12, 12, 4, 2, 4, 6, 2, 10, 6, 6, 6, 2, 6, 4, 2, 10,
+    14, 4, 2, 4, 14, 6, 10, 2, 4, 6, 8, 6, 6, 4, 6, 8, 4, 8, 10, 2, 10, 2, 6, 4, 6, 8, 4, 2, 4, 12,
+    8, 4, 8, 4, 6, 12, 2, 18, 6, 10, 6, 6, 2, 6, 10, 6, 6, 2, 6, 6, 4, 2, 12, 10, 2, 4, 6, 6, 2,
+    12, 4, 6, 8, 10, 8, 10, 8, 6, 6, 4, 8, 6, 4, 8, 4, 14, 10, 12, 2, 10, 2, 4, 2, 10, 14, 4, 2, 4,
+    14, 4, 2, 4, 20, 4, 8, 10, 8, 4, 6, 6, 14, 4, 6, 6, 8, 6, 12, 4, 6, 2, 10, 2, 6, 10, 2, 10, 2,
+    6, 18, 4, 2, 4, 6, 6, 8, 6, 6, 22, 2, 10, 8, 10, 6, 6, 8, 12, 4, 6, 6, 2, 6, 12, 10, 18, 2, 4,
+    6, 2, 6, 4, 2, 4, 12, 2, 6, 34, 6, 6, 8, 18, 10, 14, 4, 2, 4, 6, 8, 4, 2, 6, 12, 10, 2, 4, 2,
+    4, 6, 12, 12, 8, 12, 6, 4, 6, 8, 4, 8, 4, 14, 4, 6, 2, 4, 6, 2, 6, 10, 20, 6, 4, 2, 24, 4, 2,
+    10, 12, 2, 10, 8, 6, 6, 6, 18, 6, 4, 2, 12, 10, 12, 8, 16, 14, 6, 4, 2, 4, 2, 10, 12, 6, 6, 18,
+    2, 16, 2, 22, 6, 8, 6, 4, 2, 4, 8, 6, 10, 2, 10, 14, 10, 6, 12, 2, 4, 2, 10, 12, 2, 16, 2, 6,
+    4, 2, 10, 8, 18, 24, 4, 6, 8, 16, 2, 4, 8, 16, 2, 4, 8, 6, 6, 4, 12, 2, 22, 6, 2, 6, 4, 6, 14,
+    6, 4, 2, 6, 4, 6, 12, 6, 6, 14, 4, 6, 12, 8, 6, 4, 26, 18, 10, 8, 4, 6, 2, 6, 22, 12, 2, 16, 8,
+    4, 12, 14, 10, 2, 4, 8, 6, 6, 4, 2, 4, 6, 8, 4, 2, 6, 10, 2, 10, 8, 4, 14, 10, 12, 2, 6, 4, 2,
+    16, 14, 4, 6, 8, 6, 4, 18, 8, 10, 6, 6, 8, 10, 12, 14, 4, 6, 6, 2, 28, 2, 10, 8, 4, 14, 4, 8,
+    12, 6, 12, 4, 6, 20, 10, 2, 16, 26, 4, 2, 12, 6, 4, 12, 6, 8, 4, 8, 22, 2, 4, 2, 12, 28, 2, 6,
+    6, 6, 4, 6, 2, 12, 4, 12, 2, 10, 2, 16, 2, 16, 6, 20, 16, 8, 4, 2, 4, 2, 22, 8, 12, 6, 10, 2,
+    4, 6, 2, 6, 10, 2, 12, 10, 2, 10, 14, 6, 4, 6, 8, 6, 6, 16, 12, 2, 4, 14, 6, 4, 8, 10, 8, 6, 6,
+    22, 6, 2, 10, 14, 4, 6, 18, 2, 10, 14, 4, 2, 10, 14, 4, 8, 18, 4, 6, 2, 4, 6, 2, 12, 4, 20, 22,
+    12, 2, 4, 6, 6, 2, 6, 22, 2, 6, 16, 6, 12, 2, 6, 12, 16, 2, 4, 6, 14, 4, 2, 18, 24, 10, 6, 2,
+    10, 2, 10, 2, 10, 6, 2, 10, 2, 10, 6, 8, 30, 10, 2, 10, 8, 6, 10, 18, 6, 12, 12, 2, 18, 6, 4,
+    6, 6, 18, 2, 10, 14, 6, 4, 2, 4, 24, 2, 12, 6, 16, 8, 6, 6, 18, 16, 2, 4, 6, 2, 6, 6, 10, 6,
+    12, 12, 18, 2, 6, 4, 18, 8, 24, 4, 2, 4, 6, 2, 12, 4, 14, 30, 10, 6, 12, 14, 6, 10, 12, 2, 4,
+    6, 8, 6, 10, 2, 4, 14, 6, 6, 0, 0, 0, 0, 0, 0, 0,
+];
+
+const PRIMES_PTAB_ENTRIES: usize = 668;
+const FIRST_OMITTED_PRIME_SQUARED: u64 = 5003 * 5003;
+
+/// Index of the least significant set bit (mpz_scan1(t, 0)).
+fn v2(n: &BigUint) -> u64 {
+    let mut k = 0u64;
+    for d in n.iter_u64_digits() {
+        if d == 0 {
+            k += 64;
+        } else {
+            return k + d.trailing_zeros() as u64;
+        }
     }
-    // Small prime trial division.
-    for &p in small_primes().iter() {
-        let bp = BigUint::from(p);
-        if n == &bp {
+    k
+}
+
+fn devmsg_debug(debug: bool, msg: &str) {
+    if debug {
+        eprint!("{msg}");
+    }
+}
+
+/// (a - b) mod n for a,b already reduced mod n.
+fn submod(a: &BigUint, b: &BigUint, n: &BigUint) -> BigUint {
+    if a >= b {
+        (a - b) % n
+    } else {
+        (n - (b - a)) % n
+    }
+}
+
+/// mp_millerrabin: strong probable-prime test for base `a`.
+fn mp_millerrabin(n: &BigUint, nm1: &BigUint, a: u64, q: &BigUint, k: u64) -> bool {
+    let mut y = BigUint::from(a).modpow(q, n);
+    if y == BigUint::one() || y == *nm1 {
+        return true;
+    }
+    for _ in 1..k {
+        y = (&y * &y) % n;
+        if y == *nm1 {
             return true;
         }
-        // cheap divisibility via last digits is skipped; use rem.
-        if n % &bp == BigUint::zero() {
+        if y == BigUint::one() {
             return false;
         }
     }
-    // n-1 = d * 2^s
-    let nm1 = n - BigUint::one();
-    let mut d = nm1.clone();
-    let mut s = 0u32;
-    while d.is_even() {
-        d >>= 1u32;
-        s += 1;
-    }
-    let bases: &[u64] = if n.bits() <= 64 {
-        &[2, 325, 9375, 28178, 450775, 9780504, 1795265022]
-    } else {
-        &[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]
-    };
-    'witness: for &a in bases {
-        let a = BigUint::from(a);
-        if a >= *n {
-            continue;
-        }
-        let mut x = a.modpow(&d, n);
-        if x == BigUint::one() || x == nm1 {
-            continue;
-        }
-        for _ in 1..s {
-            x = (&x * &x) % n;
-            if x == nm1 {
-                continue 'witness;
-            }
-        }
-        return false;
-    }
-    true
+    false
 }
 
-// ------------------------------------------------------------------
-// Pollard-Brent rho
-// ------------------------------------------------------------------
+/// mp_prime_p: Miller-Rabin base 2, then Pocklington-style proof
+/// using the full factorization of n-1 (PROVE_PRIMALITY=1).
+fn mp_prime_p(n: &BigUint, debug: bool) -> bool {
+    if *n <= BigUint::one() {
+        return false;
+    }
+    // Small primes already cast out by trial division.
+    if *n < BigUint::from(FIRST_OMITTED_PRIME_SQUARED) {
+        return true;
+    }
+    let nm1 = n - BigUint::one();
+    let k = v2(&nm1);
+    let q = &nm1 >> k;
 
-struct Rng(u64);
-
-impl Rng {
-    fn next_u64(&mut self) -> u64 {
-        // xorshift64*
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        x.wrapping_mul(0x2545F4914F6CDD1D)
+    let mut a: u64 = 2;
+    if !mp_millerrabin(n, &nm1, a, &q, k) {
+        return false;
     }
 
-    fn below(&mut self, n: &BigUint) -> BigUint {
-        let bits = n.bits();
-        loop {
-            let mut v = BigUint::zero();
-            let mut got = 0u64;
-            while got * 64 < bits {
-                v = (v << 64u32) | BigUint::from(self.next_u64());
-                got += 1;
-            }
-            v >>= (got * 64 - bits) as u32;
-            if v < *n && !v.is_zero() {
-                return v;
+    // Factor n-1 (recursive mp_factor; emits its own devmsg trace).
+    let facs = mp_factor(&nm1, debug);
+    let mut distinct: Vec<BigUint> = facs.iter().map(|(p, _)| p.clone()).collect();
+    distinct.sort();
+    distinct.dedup();
+
+    for &diff in PRIMES_DIFF[..PRIMES_PTAB_ENTRIES].iter() {
+        let mut is_prime = true;
+        for pi in &distinct {
+            let e = &nm1 / pi;
+            if BigUint::from(a).modpow(&e, n) == BigUint::one() {
+                is_prime = false;
+                break;
             }
         }
+        if is_prime {
+            return true;
+        }
+        a += diff as u64;
+        if !mp_millerrabin(n, &nm1, a, &q, k) {
+            return false;
+        }
+    }
+    // C: affirm (!"Lucas prime test failure...") -> abort.
+    std::process::abort()
+}
+
+/// mp_factor_using_division: strip 2s, then odd primes via
+/// primes_diff table while d*d <= t.
+fn mp_division(t: &mut BigUint, facs: &mut Vec<BigUint>, debug: bool) {
+    devmsg_debug(debug, "[trial division] ");
+    let p = v2(t);
+    *t >>= p;
+    for _ in 0..p {
+        facs.push(BigUint::from(2u32));
+    }
+    let mut d: u64 = 3;
+    let mut i = 1usize;
+    while i <= PRIMES_PTAB_ENTRIES {
+        let bd = BigUint::from(d);
+        if &*t % &bd != BigUint::zero() {
+            d += PRIMES_DIFF[i] as u64;
+            i += 1;
+            if *t < BigUint::from(d) * BigUint::from(d) {
+                break;
+            }
+        } else {
+            *t /= &bd;
+            facs.push(BigUint::from(d));
+        }
+    }
+}
+
+/// mp_factor_using_pollard_rho: Brent-style rho with product
+/// accumulation; `n` is factored in place (becomes 1).
+fn mp_rho(n: &mut BigUint, a: u64, facs: &mut Vec<BigUint>, debug: bool) {
+    devmsg_debug(debug, &format!("[pollard-rho ({a})] "));
+    let one = BigUint::one();
+    let mut x = BigUint::from(2u32);
+    let mut y = BigUint::from(2u32);
+    let mut z = BigUint::from(2u32);
+    let mut p = BigUint::one();
+    let mut k: u64 = 1;
+    let mut l: u64 = 1;
+
+    while *n != one {
+        let mut found = false;
+        // for (;;)
+        loop {
+            // do { ... } while (--k != 0)
+            loop {
+                x = ((&x * &x) % &*n + BigUint::from(a)) % &*n;
+                let diff = submod(&z, &x, n);
+                p = (&p * &diff) % &*n;
+                if k % 32 == 1 {
+                    if gcd(p.clone(), n.clone()) != one {
+                        found = true;
+                        break;
+                    }
+                    y = x.clone();
+                }
+                k -= 1;
+                if k == 0 {
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+            z = x.clone();
+            k = l;
+            l *= 2;
+            for _ in 0..k {
+                x = ((&x * &x) % &*n + BigUint::from(a)) % &*n;
+            }
+            y = x.clone();
+        }
+
+        // factor_found:
+        let t = loop {
+            y = ((&y * &y) % &*n + BigUint::from(a)) % &*n;
+            let diff = submod(&z, &y, n);
+            let g = gcd(diff, n.clone());
+            if g != one {
+                break g;
+            }
+        };
+        let t_factor = t.clone();
+        *n /= &t; // mpz_divexact
+
+        if !mp_prime_p(&t_factor, debug) {
+            devmsg_debug(debug, "[composite factor--restarting pollard-rho] ");
+            let mut tt = t_factor.clone();
+            mp_rho(&mut tt, a + 1, facs, debug);
+        } else {
+            facs.push(t_factor);
+        }
+
+        if mp_prime_p(n, debug) {
+            facs.push(n.clone());
+            break;
+        }
+        x %= &*n;
+        z %= &*n;
+        y %= &*n;
     }
 }
 
@@ -623,121 +772,27 @@ fn gcd(mut a: BigUint, mut b: BigUint) -> BigUint {
     a
 }
 
-/// Pollard-Brent rho: return a nontrivial factor of composite n.
-fn rho(n: &BigUint, rng: &mut Rng) -> BigUint {
-    if n.is_even() {
-        return BigUint::from(2u32);
-    }
-    loop {
-        let c = rng.below(n);
-        let mut y = rng.below(n);
-        let mut r: u64 = 1;
-        let m: u64 = 128;
-        let mut g = BigUint::one();
-        let mut q = BigUint::one();
-        let mut x = BigUint::zero();
-        let mut ys = BigUint::zero();
-        while g == BigUint::one() {
-            x = y.clone();
-            for _ in 0..r {
-                y = (&y * &y + &c) % n;
-            }
-            let mut k: u64 = 0;
-            while k < r && g == BigUint::one() {
-                ys = y.clone();
-                let lim = m.min(r - k);
-                for _ in 0..lim {
-                    y = (&y * &y + &c) % n;
-                    let diff = if x > y { &x - &y } else { &y - &x };
-                    q = (&q * &diff) % n;
-                }
-                g = gcd(q.clone(), n.clone());
-                k += m;
-            }
-            r *= 2;
-        }
-        if g == *n {
-            loop {
-                ys = (&ys * &ys + &c) % n;
-                let diff = if x > ys { &x - &ys } else { &ys - &x };
-                g = gcd(diff, n.clone());
-                if g > BigUint::one() {
-                    break;
-                }
-            }
-        }
-        if g != *n && g > BigUint::one() {
-            return g;
-        }
-    }
-}
-
-// ------------------------------------------------------------------
-// Factor engine: trial division, then prime test / rho split.
-// Output is the sorted list of prime factors with multiplicity —
-// identical to GNU's sorted insertion regardless of algorithm.
-// ------------------------------------------------------------------
-
-const TRIAL_BOUND: u64 = 10000;
-
-static SMALL_PRIMES: OnceLock<Vec<u64>> = OnceLock::new();
-
-fn small_primes() -> &'static [u64] {
-    SMALL_PRIMES
-        .get_or_init(|| {
-            let mut sieve = vec![true; (TRIAL_BOUND + 1) as usize];
-            sieve[0] = false;
-            sieve[1] = false;
-            let mut p = 2u64;
-            while p * p <= TRIAL_BOUND {
-                if sieve[p as usize] {
-                    let mut m = p * p;
-                    while m <= TRIAL_BOUND {
-                        sieve[m as usize] = false;
-                        m += p;
-                    }
-                }
-                p += 1;
-            }
-            (2..=TRIAL_BOUND).filter(|&i| sieve[i as usize]).collect()
-        })
-        .as_slice()
-}
-
-/// Collect prime factors of `n` (n >= 2) into `out`.
-fn factor_into(n: &BigUint, out: &mut Vec<BigUint>) {
-    let mut stack = vec![n.clone()];
-    let mut rng = Rng(0x9E3779B97F4A7C15 ^ n.iter_u64_digits().next().unwrap_or(0));
-    while let Some(mut m) = stack.pop() {
-        // Trial division by primes <= TRIAL_BOUND.
-        for &p in small_primes().iter() {
-            let bp = BigUint::from(p);
-            while &m % &bp == BigUint::zero() {
-                out.push(bp.clone());
-                m /= &bp;
-            }
-            if m == BigUint::one() {
-                break;
-            }
-        }
-        if m == BigUint::one() {
-            continue;
-        }
-        if is_prime(&m) {
-            out.push(m);
-            continue;
-        }
-        let d = rho(&m, &mut rng);
-        stack.push(d.clone());
-        stack.push(m / d);
-    }
-}
-
-/// Factor `n` and return sorted (prime, multiplicity) pairs.
+/// Public factorization entry: sorted (prime, multiplicity) pairs.
 pub fn factor(n: &BigUint) -> Vec<(BigUint, u64)> {
-    let mut facs = Vec::new();
-    if *n >= BigUint::from(2u32) {
-        factor_into(n, &mut facs);
+    mp_factor(n, false)
+}
+
+/// mp_factor: division, then prime test or pollard-rho on the
+/// remaining cofactor. Returns the distinct-prime/multiplicity
+/// factorization sorted by prime (mp_factor_insert ordering).
+fn mp_factor(t: &BigUint, debug: bool) -> Vec<(BigUint, u64)> {
+    let mut t = t.clone();
+    let mut facs: Vec<BigUint> = Vec::new();
+    if !t.is_zero() {
+        mp_division(&mut t, &mut facs, debug);
+        if t != BigUint::one() {
+            devmsg_debug(debug, "[is number prime?] ");
+            if mp_prime_p(&t, debug) {
+                facs.push(t);
+            } else {
+                mp_rho(&mut t, 1, &mut facs, debug);
+            }
+        }
     }
     facs.sort();
     let mut grouped: Vec<(BigUint, u64)> = Vec::new();
@@ -753,12 +808,23 @@ pub fn factor(n: &BigUint) -> Vec<(BigUint, u64)> {
     grouped
 }
 
-/// Render "N: f1 f2 ..." (or "N:" for n < 2). With `exponents`,
-/// repeated factors print as p^e (e > 1 only).
-pub fn format_factors(n: &BigUint, exponents: bool) -> Vec<u8> {
+/// print_factors(): emit "N: f f f ..." (or p^e with exponents).
+/// Single-precision path (< 2^127) factors silently apart from the
+/// one devmsg marker; arbitrary path (>= 2^127) runs the full
+/// mp_* engine with its devmsg trace when debug is on.
+pub fn factor_line(n: &BigUint, exponents: bool, debug: bool) -> Vec<u8> {
     let mut out = n.to_string().into_bytes();
     out.push(b':');
-    for (p, e) in factor(n) {
+    let single = n.bits() <= 127;
+    devmsg_debug(
+        debug,
+        if single {
+            "[using single-precision arithmetic] "
+        } else {
+            "[using arbitrary-precision arithmetic] "
+        },
+    );
+    for (p, e) in mp_factor(n, debug && !single) {
         if exponents && e > 1 {
             out.push(b' ');
             out.extend_from_slice(p.to_string().as_bytes());
@@ -773,4 +839,82 @@ pub fn format_factors(n: &BigUint, exponents: bool) -> Vec<u8> {
     }
     out.push(b'\n');
     out
+}
+
+// ------------------------------------------------------------------
+// lbuf: GNU's line buffer for single-precision output. Complete
+// lines accumulate until FACTOR_PIPE_BUF bytes are buffered (then a
+// chunk through the last newline within the first 512 bytes is
+// flushed), until exit, or immediately per line when stdin or stdout
+// is a TTY. Arbitrary-precision output bypasses lbuf entirely.
+// ------------------------------------------------------------------
+
+const FACTOR_PIPE_BUF: usize = 512;
+
+/// Buffered writer replicating GNU factor.lbuf semantics.
+pub struct Lbuf {
+    buf: Vec<u8>,
+    line_buffered: bool,
+}
+
+impl Lbuf {
+    /// Create the buffer; probes isatty(0)/isatty(1) once.
+    pub fn new() -> Self {
+        // SAFETY: isatty on valid fds is always safe.
+        let line_buffered = unsafe {
+            libc::isatty(libc::STDIN_FILENO) != 0 || libc::isatty(libc::STDOUT_FILENO) != 0
+        };
+        Self {
+            buf: Vec::with_capacity(FACTOR_PIPE_BUF * 2),
+            line_buffered,
+        }
+    }
+
+    /// lbuf_putc sequence for one complete line (lines contain no
+    /// embedded newlines, so the per-char check collapses to one).
+    pub fn line(&mut self, line: &[u8], out: &mut impl Write) -> io::Result<()> {
+        self.buf.extend_from_slice(line);
+        debug_assert_eq!(self.buf.last(), Some(&b'\n'));
+        if self.line_buffered {
+            return self.flush(out);
+        }
+        if self.buf.len() >= FACTOR_PIPE_BUF {
+            // Flush through the last '\n' at index <= 511.
+            let limit = self.buf.len().min(FACTOR_PIPE_BUF);
+            if let Some(i) = self.buf[..limit].iter().rposition(|&b| b == b'\n') {
+                out.write_all(&self.buf[..=i])?;
+                self.buf.drain(..=i);
+            }
+        }
+        Ok(())
+    }
+
+    /// Arbitrary-precision path: stdio write + fflush per number.
+    pub fn mp_line(&mut self, line: &[u8], out: &mut impl Write) -> io::Result<()> {
+        out.write_all(line)?;
+        out.flush()
+    }
+
+    /// atexit(lbuf_flush): write whatever remains.
+    pub fn finish(&mut self, out: &mut impl Write) -> io::Result<()> {
+        self.flush(out)
+    }
+
+    fn flush(&mut self, out: &mut impl Write) -> io::Result<()> {
+        out.write_all(&self.buf)?;
+        self.buf.clear();
+        Ok(())
+    }
+}
+
+impl Default for Lbuf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// print_factors' algorithm selection: strto2uintmax + MSB check
+/// reduces to n < 2^127 on this platform.
+pub fn single_precision(n: &BigUint) -> bool {
+    n.bits() <= 127
 }

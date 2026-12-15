@@ -64,7 +64,6 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "num-bigint",
- "num-integer",
  "num-traits",
  "pretty_assertions",
 ]

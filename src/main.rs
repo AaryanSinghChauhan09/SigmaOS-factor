@@ -6,7 +6,9 @@
 //! "not a valid positive integer" diagnostics.
 #![forbid(unsafe_code)]
 
-use sigmaos_factor::{format_factors, lc_messages_is_en, parse_number, quote_locale};
+use sigmaos_factor::{
+    factor_line, lc_messages_is_en, parse_number, quote_locale, single_precision, Lbuf,
+};
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Write};
@@ -64,10 +66,23 @@ fn opt_error(p: &[u8], msg: &[u8]) -> ExitCode {
 
 /// print_factors(): parse, factor, print. Returns false on invalid
 /// input (diagnostic already emitted).
-fn print_factors(p: &[u8], input: &[u8], exponents: bool, out: &mut impl Write) -> bool {
+fn print_factors(
+    p: &[u8],
+    input: &[u8],
+    exponents: bool,
+    debug: bool,
+    lbuf: &mut Lbuf,
+    out: &mut impl Write,
+) -> bool {
     match parse_number(input) {
         Some(n) => {
-            let _ = out.write_all(&format_factors(&n, exponents));
+            let line = factor_line(&n, exponents, debug);
+            let r = if single_precision(&n) {
+                lbuf.line(&line, out)
+            } else {
+                lbuf.mp_line(&line, out)
+            };
+            let _ = r;
             true
         }
         None => {
@@ -115,11 +130,14 @@ fn main() -> ExitCode {
 
     // getopt_long "h" + longopts {exponents→'h', help, version};
     // GNU permutation.
-    const LNAME: [&str; 3] = ["exponents", "help", "version"];
-    // 'h' collides with the short opt; help/version get sentinels.
-    const LVAL: [u8; 3] = [b'h', 0, 1];
+    // "-debug" is GNU's hidden dev option, spelled '---debug' on the
+    // command line; it sits between exponents and help in longopts.
+    const LNAME: [&str; 4] = ["exponents", "-debug", "help", "version"];
+    // 'h' collides with the short opt; -debug/help/version get sentinels.
+    const LVAL: [u8; 4] = [b'h', 2, 0, 1];
 
     let mut exponents = false;
+    let mut dev_debug = false;
     let mut operands: Vec<&[u8]> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -183,6 +201,7 @@ fn main() -> ExitCode {
             }
             match LVAL[k] {
                 b'h' => exponents = true,
+                2 => dev_debug = true,
                 0 => {
                     let mut out = io::stdout().lock();
                     let _ = out.write_all(&usage_full(&p, lc_messages_is_en()));
@@ -221,6 +240,7 @@ fn main() -> ExitCode {
 
     let mut ok = true;
     let mut out = io::stdout().lock();
+    let mut lbuf = Lbuf::new();
     if operands.is_empty() {
         // do_stdin(): whitespace-token stream.
         let stdin = io::stdin();
@@ -229,7 +249,7 @@ fn main() -> ExitCode {
         loop {
             match read_token(&mut r, &mut tok) {
                 Ok(Some(())) => {
-                    if !print_factors(&p, &tok, exponents, &mut out) {
+                    if !print_factors(&p, &tok, exponents, dev_debug, &mut lbuf, &mut out) {
                         ok = false;
                     }
                 }
@@ -246,11 +266,12 @@ fn main() -> ExitCode {
         }
     } else {
         for f in &operands {
-            if !print_factors(&p, f, exponents, &mut out) {
+            if !print_factors(&p, f, exponents, dev_debug, &mut lbuf, &mut out) {
                 ok = false;
             }
         }
     }
+    let _ = lbuf.finish(&mut out);
     let _ = out.flush();
     if ok {
         ExitCode::SUCCESS

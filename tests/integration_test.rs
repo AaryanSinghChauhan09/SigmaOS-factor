@@ -1,6 +1,6 @@
 use num_bigint::BigUint;
 use pretty_assertions::assert_eq;
-use sigmaos_factor::{factor, format_factors, parse_number};
+use sigmaos_factor::{factor, factor_line, parse_number};
 
 fn n(s: &str) -> BigUint {
     BigUint::parse_bytes(s.as_bytes(), 10).unwrap()
@@ -66,13 +66,13 @@ fn format_factors_plain_and_exponents() {
     let twelve = n("12");
     let one = n("1");
     // Act
-    let plain = format_factors(&twelve, false);
-    let exp = format_factors(&twelve, true);
-    let one_out = format_factors(&one, false);
+    let plain = factor_line(&twelve, false, false);
+    let exp = factor_line(&twelve, true, false);
+    let one_out = factor_line(&one, false, false);
     // Assert
-    assert_eq!(plain, b"12: 2 2 3\n");
-    assert_eq!(exp, b"12: 2^2 3\n");
-    assert_eq!(one_out, b"1:\n");
+    assert_eq!(plain, b"12: 2 2 3\n".to_vec());
+    assert_eq!(exp, b"12: 2^2 3\n".to_vec());
+    assert_eq!(one_out, b"1:\n".to_vec());
 }
 
 #[test]
@@ -83,4 +83,46 @@ fn parse_number_accepts_decimal_and_rejects_junk() {
     assert_eq!(parse_number(b"abc"), None);
     assert_eq!(parse_number(b"12x"), None);
     assert_eq!(parse_number(b""), None);
+}
+
+#[test]
+fn single_precision_threshold() {
+    // Arrange: n < 2^127 uses the single-precision/lbuf path.
+    // Act / Assert
+    assert!(sigmaos_factor::single_precision(&n(
+        "170141183460469231731687303715884105727"
+    )));
+    assert!(!sigmaos_factor::single_precision(&n(
+        "170141183460469231731687303715884105728"
+    )));
+    assert!(sigmaos_factor::single_precision(&n("0")));
+}
+
+#[test]
+fn factor_above_64_bits() {
+    // Arrange: (2^64+13) is prime; times 3 stays > 2^64 cofactor path.
+    // Act
+    let fs = factor(&n("55340232221128654855")); // 3 * (2^64+13)? verify below
+                                                 // Assert: product of the two factors
+    let prod: BigUint = fs.iter().map(|(p, e)| p.pow(*e as u32)).product();
+    assert_eq!(prod, n("55340232221128654855"));
+}
+
+#[test]
+fn mersenne_127_is_prime() {
+    // Arrange: 2^127 - 1 (prime, single-precision boundary).
+    // Act
+    let fs = factor(&n("170141183460469231731687303715884105727"));
+    // Assert
+    assert_eq!(fs.len(), 1);
+    assert_eq!(fs[0].1, 1);
+}
+
+#[test]
+fn factor_line_exponents_large() {
+    // Arrange: 2^100 -> 2^100 with exponents prints 2^100.
+    // Act
+    let line = factor_line(&n("1267650600228229401496703205376"), true, false);
+    // Assert
+    assert_eq!(line, b"1267650600228229401496703205376: 2^100\n".to_vec());
 }

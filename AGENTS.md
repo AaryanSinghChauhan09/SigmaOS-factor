@@ -22,4 +22,15 @@ cargo fmt --check
 
 ## Component notes
 
-- factor(1)-compatible integer factorization
+- factor(1)-compatible integer factorization: faithful port of GNU
+  coreutils factor.c — trial division over the primes_diff table
+  (odd primes 3..4999), mp_prime_p Miller-Rabin + Pocklington proof
+  over the factorization of n-1, and mp_factor_using_pollard_rho
+  (Brent-style product accumulation), all on num-bigint.
+- Output channels replicate GNU exactly: numbers < 2^127 go through
+  the lbuf line buffer (flushed at >=512B newline boundary, exit, or
+  per-line when stdin/stdout is a TTY); numbers >= 2^127 write via
+  stdio with fflush per number — so arbitrary-precision results can
+  appear before buffered single-precision ones.
+- Hidden dev option `---debug` (longopt name "-debug") enables the
+  devmsg trace on stderr, including recursive n-1 factorization.
