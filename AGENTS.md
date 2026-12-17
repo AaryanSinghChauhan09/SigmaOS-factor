@@ -34,3 +34,7 @@ cargo fmt --check
   appear before buffered single-precision ones.
 - Hidden dev option `---debug` (longopt name "-debug") enables the
   devmsg trace on stderr, including recursive n-1 factorization.
+
+## Repository Skill
+
+- Read `.agents/skills/sigmaos-factor-maintenance/SKILL.md` before changing code, tests, manifests, or documentation.
