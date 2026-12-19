@@ -1,6 +1,6 @@
 ---
 name: sigmaos-factor-maintenance
-description: Maintain SigmaOS-factor (system): factor(1)-compatible integer factorization
+description: "Maintain SigmaOS-factor (system): factor(1)-compatible integer factorization"
 ---
 
 # SigmaOS-factor Maintenance & Parity Skill
