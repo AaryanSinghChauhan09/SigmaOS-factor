@@ -4,7 +4,7 @@ factor(1)-compatible integer factorization
 
 ## Overview
 
-`SigmaOS-factor` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-factor` — factor(1)-compatible integer factorization. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
