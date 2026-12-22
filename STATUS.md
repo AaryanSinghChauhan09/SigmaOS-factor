@@ -15,7 +15,7 @@
 
 ## Contract
 
-- Provides:  factor
+- Provides:  `factor`
 - Depends on:  
 - Interconnect hook: `tools-sigmaos.sh`
 
