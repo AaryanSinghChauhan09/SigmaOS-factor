@@ -1,0 +1,1 @@
+**SigmaOS-factor** · [Repository](https://github.com/AaryanSinghChauhan09/SigmaOS-factor) · [Issues](https://github.com/AaryanSinghChauhan09/SigmaOS-factor/issues) · [SigmaOS Wiki](https://github.com/AaryanSinghChauhan09/SigmaOS/wiki)
