@@ -1,6 +1,7 @@
 ## SigmaOS-factor
 
 - [Home](Home.md)
+- [Development-Plan](Development-Plan.md) — SigmaOS-factor — Development Plan
 - [factor_Wiki](factor_Wiki.md) — SigmaOS-factor Component Wiki
 
 ## Fleet
